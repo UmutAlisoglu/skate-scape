@@ -16,6 +16,7 @@
   "scripts": {
     "dev": "vite",
     "play": "node tools/play.mjs",
+    "play:phone": "node tools/play.mjs --phone",
     "build": "tsc --noEmit && vite build",
     "export:world": "tsx tools/export-area.ts",
     "export:player": "tsx tools/export-player.ts",

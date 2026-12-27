@@ -1,5 +1,14 @@
 # Collaboration handoff — updated 2026-10-11
 
+## Phones and replay videos (Claude, 2026-12-24)
+
+- **Touch** (`src/game/touch.ts`): the buttons hold the keyboard's key codes through `GameInput.hold/lift/tap`, so every key feature works by touch without its own code. Only steering is separate (`touch.steer`, analog). `body.touch` switches the layout in `style.css`; a touch turns it on, a key press off. Specials don't need Shift there (`takeSpecial`).
+- **Download** (`http-store.ts`, `cache-worker.ts`): `lite` reads 64 KB blocks from `START_BLOCKS`, 8 requests at a time, and never the whole file. `RemoteCache.load` joins neighbouring blocks into one request. `whileLoading` repeats a build when any block was missing, also when the builder swallowed the error, as `buildPlayer` and `NpcDefs.find` do.
+- **Requests run in parallel only with `cache: 'no-store'`.** Chrome lets one request per URL use its HTTP cache at a time, and every block has the same URL. That was the "0.3 s apart" below: the phone start's blocks took 20 s without it and 2.8 s with it.
+- **Videos** (`clip.ts`): MediaRecorder on a 2D canvas that gets each rendered frame plus the combo text, and the sounds, which replays now play from recorded events and ride state. It runs in real time.
+- **Resolution** (`RenderScaler`): 1.5 on phones, stepping down when the median frame is slower than 25 ms.
+- Not tried on a real phone yet: frame rate, memory on older iPhones, and Safari's recorder.
+
 ## The world built in the browser (Claude, 2026-10-11): "playable with nothing hosted by us"
 
 The site (https://alisoglu.com/skate-scape/, GitHub Pages, [HOSTING.md](HOSTING.md)) builds the whole game in the visitor's browser from the 2009scape cache on GitLab: the map, the player, the NPCs, the textures and the minimap. `npm run dev` does the same unless local exports exist (`?source=local|gitlab` forces one).

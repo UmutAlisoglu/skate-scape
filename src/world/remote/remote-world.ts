@@ -20,8 +20,8 @@ export const BUILD_VERSION = 1;
 const FIXED_TEXTURES = [72, 160, 301];
 /** regions within this many tiles of the rider are built */
 const BUILD_RADIUS = 100;
-/** built regions kept in memory; the rest reload from IndexedDB when needed again */
-const KEEP_REGIONS = 40;
+/** built regions kept in memory (fewer on phones); the rest reload from IndexedDB when needed again */
+const KEEP_REGIONS = 40, KEEP_REGIONS_LITE = 20;
 
 /** GitLab could not be reached or kept refusing (shown with a retry button). */
 export class SourceUnavailable extends Error {}
@@ -52,7 +52,7 @@ export class RemoteWorld {
   private downloaded = false;
   private failure: Error | null = null;
 
-  private constructor(readonly name: string, private readonly cache: Channel, private readonly store: BuiltStore, readonly progress: (text: string) => void) {
+  private constructor(readonly name: string, private readonly cache: Channel, private readonly store: BuiltStore, readonly progress: (text: string) => void, private readonly lite: boolean) {
     const area = (this.area = AREAS[name]);
     const sizeX = area.w * 64, sizeY = area.h * 64;
     this.manifest = { name: name[0].toUpperCase() + name.slice(1), format: 2, baseTile: [area.regionX * 64, area.regionY * 64], sizeTiles: [sizeX, sizeY], spawn: [area.spawn[0] - area.regionX * 64, area.spawn[1] - area.regionY * 64] };
@@ -66,12 +66,12 @@ export class RemoteWorld {
   }
 
   /** Starts the workers and opens the cache (index files and keys: a few small requests). */
-  static async open(name: string, progress: (text: string) => void): Promise<RemoteWorld> {
+  static async open(name: string, progress: (text: string) => void, lite = false): Promise<RemoteWorld> {
     if (!AREAS[name]) throw new Error(`unknown area "${name}"`);
     const params = new URLSearchParams(location.search);
     const worker = new Worker(new URL('./cache-worker.ts', import.meta.url), { type: 'module' });
     const cache = new Channel(worker);
-    const world = new RemoteWorld(name, cache, await openBuiltStore(), progress);
+    const world = new RemoteWorld(name, cache, await openBuiltStore(), progress, lite);
     const project = params.get('project') ?? undefined, ref = params.get('ref') ?? undefined;
     world.prefix = `${BUILD_VERSION}|${gitlabSource(project, ref).id}`;
     // a first visit loads the whole cache straight away; later ones only when they need a region they haven't built
@@ -90,13 +90,13 @@ export class RemoteWorld {
     cache.on<{ message: string }>('failed', ({ message }) => world.fail(new SourceUnavailable(message)));
     progress('Opening the 2009scape cache…');
     try {
-      await cache.call('open', { cache: params.get('cache') !== 'off', project, ref, blockSize: Number(params.get('block')) || undefined, eager } satisfies CacheOpen);
+      await cache.call('open', { cache: params.get('cache') !== 'off', project, ref, blockSize: Number(params.get('block')) || undefined, eager, lite } satisfies CacheOpen);
     } catch (e) {
       worker.terminate();
       throw e instanceof RemoteError && e.remoteName === 'FetchError' ? new SourceUnavailable(e.message) : e;
     }
     performance.mark('world-cache-open');
-    const count = Math.max(1, Math.min(3, (navigator.hardwareConcurrency || 4) - 2));
+    const count = Math.max(1, Math.min(lite ? 2 : 3, (navigator.hardwareConcurrency || 4) - 2));
     for (let i = 0; i < count; i++) {
       const builder = new Worker(new URL('./build-worker.ts', import.meta.url), { type: 'module' }), channel = new Channel(builder), link = new MessageChannel();
       builder.onerror = (event) => world.fail(new Error(event.message || 'a build worker stopped'));
@@ -105,7 +105,8 @@ export class RemoteWorld {
       world.builders.push({ channel, busy: false });
     }
     setAssetResolver((url) => world.resolve(url));
-    void world.loadOverview();
+    // (the quick map reads every map file: phones fetch it once the game is running, see update)
+    if (!lite) void world.loadOverview();
     return world;
   }
 
@@ -199,8 +200,11 @@ export class RemoteWorld {
     this.lastUpdate = time;
     this.focus = { x: position.x, z: position.z };
     for (const [bx, by] of this.around(position.x, position.z, BUILD_RADIUS)) void this.request(bx, by, 0).catch(() => {});
-    // when the neighbourhood is done, the teleport destinations (their own region) build in the background
-    if (![...this.jobs.values()].some((j) => !j.started)) for (const place of this.places) {
+    // (the cache worker draws it, so it doesn't hold up the build workers)
+    if (this.lite && !this.overviewAsked) { this.overviewAsked = true; void this.loadOverview(); }
+    // when the neighbourhood is done, the teleport destinations (their own region) build in the background; phones
+    // build them when you go there, to save data
+    if (!this.lite && ![...this.jobs.values()].some((j) => !j.started)) for (const place of this.places) {
       const r = this.regionAt(place.x, place.z);
       if (r && !this.jobs.has(`${r[0]}_${r[1]}`)) { void this.request(r[0], r[1], 1).catch(() => {}); break; }
     }
@@ -278,15 +282,17 @@ export class RemoteWorld {
 
   /** Drops the files of the regions farthest from the rider once too many are in memory (they stay in IndexedDB). */
   private evict() {
-    if (this.ready.size <= KEEP_REGIONS) return;
+    const keep = this.lite ? KEEP_REGIONS_LITE : KEEP_REGIONS;
+    if (this.ready.size <= keep) return;
     const far = [...this.ready.entries()].sort(([a], [b]) => this.distance(b) - this.distance(a));
-    for (const [key, entry] of far.slice(0, this.ready.size - KEEP_REGIONS)) {
+    for (const [key, entry] of far.slice(0, this.ready.size - keep)) {
       if (this.distance(key) < BUILD_RADIUS + 64) break;
       forgetAssets(entry.files.map((path) => `${this.base}/${path}`));
       this.evicted.set(key, entry.files);
       this.ready.delete(key);
     }
   }
+  private overviewAsked = false;
   private readonly evicted = new Map<string, string[]>();
 
   /** Brings an evicted region's files back when a loader asks for one of them. */

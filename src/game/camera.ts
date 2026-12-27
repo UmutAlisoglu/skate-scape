@@ -13,17 +13,19 @@ export class ChaseCamera {
   private initialized = false;
   private dragging = false;
   private manualUntil = 0;
+  /** the player turned the camera since the last snap: replays then leave it where they put it */
+  turned = false;
   constructor(private camera: THREE.PerspectiveCamera, canvas: HTMLElement) {
     this.controls = new OrbitControls(camera, canvas);
     this.controls.enableDamping = true; this.controls.enablePan = false;
     this.controls.minDistance = 1.5; this.controls.maxDistance = 18; this.controls.maxPolarAngle = Math.PI * 0.49;
-    this.controls.addEventListener('start', () => { this.dragging = true; });
+    this.controls.addEventListener('start', () => { this.dragging = true; this.turned = true; });
     this.controls.addEventListener('end', () => { this.dragging = false; this.manualUntil = performance.now() + 2000; });
   }
   snap(position: Point, heading: number) {
     this.controls.target.set(position.x,position.y+0.85,position.z);
     this.camera.position.set(position.x+Math.sin(heading)*4.8,position.y+2.6,position.z+Math.cos(heading)*4.8);
-    this.previous.set(position.x,position.y,position.z); this.initialized = true; this.manualUntil = 0;
+    this.previous.set(position.x,position.y,position.z); this.initialized = true; this.manualUntil = 0; this.turned = false;
     this.controls.update();
   }
   update(position: Point, heading: number, speed: number, skating: boolean, dt: number, collision: WorldCollision) {
@@ -40,7 +42,9 @@ export class ChaseCamera {
     }
     this.previous.set(position.x, position.y, position.z);
     this.controls.target.lerp(this.target, 1 - Math.exp(-14 * dt)); this.controls.update();
-    this.camera.fov += ((62 + Math.min(speed, 30) * 0.9) - this.camera.fov) * (1 - Math.exp(-4 * dt));
+    // an upright phone sees a narrow slice of the street at 62°: open the view as the screen gets narrower
+    const base = 62 + Math.max(0, 1 - this.camera.aspect) * 26;
+    this.camera.fov += ((base + Math.min(speed, 30) * 0.9) - this.camera.fov) * (1 - Math.exp(-4 * dt));
     this.camera.updateProjectionMatrix();
     this.desired.copy(this.camera.position);
     // walls, roofs, arches and trees between the camera and the rider dissolve (the RS shader's cutout), so the

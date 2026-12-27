@@ -14,7 +14,8 @@ Tony Hawk's Pro Skater 3 + 4 style combos meet skate.-style freedom across the w
 
 - **The whole mainland, free to roam:** about 1,800 × 1,700 tiles from Castle Wars to Port Phasmatys, streamed in as you skate, with 37 teleport spots.
 - **THPS-style combos:** flips, shove-its, grabs, grinds on any wall, fence or rail, manuals, reverts, powerslides and wallrides, plus RS-themed special tricks once your special bar is full.
-- **skate.-style freedom:** drop your own kickers, rails and quarter pipes anywhere, set a session marker and retry a line, replay the last 20 seconds.
+- **skate.-style freedom:** drop your own kickers, rails and quarter pipes anywhere, set a session marker and retry a line, replay the last 20 seconds and save them as a video to share.
+- **Phones and tablets:** a thumb stick, trick buttons and a much smaller first download.
 - **Insane stuff:** four mega ramps, six catapults that throw you between towns, wallplants and Agility leaps onto rooftops.
 - **A Skateboarding skill (1–99):** RuneScape's XP curve, with unlocks such as Wallplant, Agility leap, Iron knees and Double leap.
 - **Progression:** five tiered challenges per town, town runes to collect, metal-tier boards (Bronze to Third-age), unlockable decks and pets that skate along with you.
@@ -34,15 +35,16 @@ The full controls and mechanics are in [docs/GAMEPLAY.md](docs/GAMEPLAY.md).
 | Surge (dash) | G |
 | Teleport menu / world map | T / Tab |
 | Quick drop obstacles | B |
+| Replay / save it as a video | Backspace, then V |
 | Pause and help | Escape / H |
 
-A standard gamepad works too.
+A standard gamepad works too. On a phone or tablet the controls are on the screen: tilt the left thumb to push, brake and steer, and use the buttons on the right for tricks.
 
 ## Play it
 
-**https://alisoglu.com/skate-scape/** in Chrome, Edge or Firefox on a computer.
+**https://alisoglu.com/skate-scape/** in Chrome, Edge, Firefox or Safari, on a computer or a phone.
 
-The first visit downloads the 2009scape game cache, about 95 MB, straight from the 2009scape project's GitLab, then builds the world in your browser. This takes a few seconds on a fast connection. The browser keeps it, so later visits start in under a second. Nothing from Jagex is hosted by this project.
+The first visit downloads the 2009scape game cache straight from the 2009scape project's GitLab (about 95 MB on a computer; phones fetch only what they need, about 25 MB to start and more as you explore), then builds the world in your browser. This takes a few seconds on a fast connection. The browser keeps it, so later visits start in under a second. Nothing from Jagex is hosted by this project.
 
 ## Run it locally
 
@@ -62,6 +64,8 @@ The first visit downloads the 2009scape game cache, about 95 MB, straight from t
    npm run dev
    ```
    Then open http://localhost:5173. Like the website, it builds the world in your browser from the 2009scape cache on GitLab.
+
+To try it on a phone, run `npm run play:phone` (or double-click **`play-on-phone.bat`** on Windows) and open the address it prints on a phone on the same Wi-Fi.
 
 On Windows you can also double-click **`play.bat`**, which installs everything and opens the game. Keep its window open while you play.
 

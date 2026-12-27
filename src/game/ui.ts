@@ -7,6 +7,17 @@ import { UNLOCKS, levelForXp, levelProgress, xpForLevel } from './skill.ts';
 import { DECKS } from './decks.ts';
 import { BOARD_TIERS, comboRating, describeTier } from './boards.ts';
 import { PETS } from './pets.ts';
+import { touchHint, touchText } from './touch.ts';
+
+/** The controls page on a touch screen. */
+const TOUCH_HELP = [
+  '<p><b>Ride:</b> put your left thumb anywhere on the left and tilt. Up pushes, down brakes, left and right steer. Down plus a side at speed is a powerslide. Drag on the open part of the screen to look around.</p>',
+  '<p><b>Air:</b> hold Ollie to crouch and let go to jump; a longer hold goes higher. In the air, Flip, Shove and Grab do tricks, and the way you tilt the stick picks which one. Hold Grab, and let go before you land.</p>',
+  '<p><b>Lines:</b> land on a wall, fence, rail or ledge and you grind it by yourself. Keep the balance meter centred with the stick, and tap Ollie to jump out. Hold Catch in the air to reach a rail that is further away. Hold Manual to ride on two wheels. Ollie into a wall at an angle to ride along it.</p>',
+  '<p><b>Combos:</b> after a landing, the gold bar gives you a moment to ollie, manual or tap Revert and keep the combo going. When the bar runs out, the combo banks.</p>',
+  '<p><b>Special:</b> combos fill the special bar. When the trick buttons glow gold, your next one is a special trick worth far more.</p>',
+  '<p><b>Surge</b> is a burst of speed. <b>Replay</b> at the top shows your last 20 seconds and saves them as a video. The <b>⋯</b> button has teleports, the world map, obstacles, the session marker and walking.</p>',
+].join('');
 
 export class GameUI {
   paused = true;
@@ -14,7 +25,7 @@ export class GameUI {
   private layer = document.createElement('div');
   private root = document.createElement('div');
   private score: HTMLElement; private clock: HTMLElement; private state: HTMLElement; private combo: HTMLElement; private goal: HTMLElement; private toast: HTMLElement; private balance: HTMLElement; private marker: HTMLElement;
-  private menu: string | null = 'title';
+  private menu: 'title' | 'pause' | 'help' | 'results' | 'teleport' | null = 'title';
   private controls: HTMLElement[] = [];
   private shownMode: boolean | null = null;
   private skill!: HTMLElement; private xpBar!: HTMLElement; private goalTitle!: HTMLElement;
@@ -23,17 +34,9 @@ export class GameUI {
   private last = { total: 0, count: 0 };
   /** status messages (Bonk!, Water ahead...) show for a few seconds, then the line clears for the combo */
   private note = { text: '', at: 0 };
-  private replayBox: HTMLElement | null = null;
   private hintLine!: HTMLElement; private hintKey = ''; private linkBar!: HTMLElement;
   private unlockCard!: HTMLElement; private unlockTime = 0;
   private raceCard!: HTMLElement; private countdown!: HTMLElement;
-  /** The replay overlay: position in the buffer, speed, play state, and the combo as it was. */
-  setReplay(state: { at: number; length: number; speed: number; playing: boolean; tricks: string; combo: string } | null) {
-    if (!this.replayBox) { this.replayBox = document.createElement('div'); this.replayBox.id = 'replay'; document.body.append(this.replayBox); }
-    this.replayBox.hidden = !state; this.root.classList.toggle('replaying', !!state);
-    if (!state) return;
-    this.replayBox.innerHTML = `<div class="replay-head"><b>● REPLAY</b><span>${state.playing ? '▶' : 'Ⅱ'} ${state.speed}× · ${state.at.toFixed(1)} / ${state.length.toFixed(1)} s</span></div><div class="replay-track"><i style="width:${((state.at / Math.max(0.01, state.length)) * 100).toFixed(1)}%"></i></div><div class="replay-combo"><em>${state.tricks}</em><strong>${state.combo}</strong></div><div class="replay-keys">Space play/pause · A/D scrub · W/S speed · drag to orbit · Backspace back to skating</div>`;
-  }
   /** THPS-style pop above the combo: the banked total in gold, or a lost combo in red */
   private flash(text: string, kind: 'bank' | 'lost', rating?: { name: string; metal: string }) {
     const el = this.flashText; el.textContent = text; el.className = '';
@@ -55,14 +58,22 @@ export class GameUI {
   }
   /** The live key hint above the controls (null hides it). */
   setHint(hint: Hint | null) {
-    const key = hint ? hint.parts.map((part) => (typeof part === 'string' ? part : `[${part.key}]`)).join('') : '';
+    const parts = hint ? this.touch ? touchHint(hint.parts) : hint.parts : [];
+    const key = hint ? parts.map((part) => (typeof part === 'string' ? part : `[${part.key}]`)).join('') : '';
     if (key === this.hintKey) return;
     this.hintKey = key; this.hintLine.hidden = !hint; this.hintLine.replaceChildren();
-    for (const part of hint?.parts ?? []) {
+    for (const part of parts) {
       if (typeof part === 'string') this.hintLine.append(part);
       else { const cap = document.createElement('kbd'); cap.textContent = part.key; this.hintLine.append(cap); }
     }
   }
+  /** Names the on-screen controls instead of keys. */
+  setTouch(touch: boolean) {
+    this.touch = touch; this.hintKey = '';
+    this.balance.querySelector('span')!.textContent = touch ? 'Balance · ◀ ▶' : 'Balance · A / D';
+    if (this.menu === 'help' || this.menu === 'teleport' || this.menu === 'title') this.show(this.menu);
+  }
+  private touch = false;
   constructor(private career: Career, private actions: { start(mode: 'free' | 'run', training: boolean): void; practice(): void; board(index: number): void; pause(): void; teleport(place: LocalPlace): void; replay(): void }, private places: LocalPlace[] = [], private areaName = 'Lumbridge') {
     this.root.id = 'game-ui';
     this.root.innerHTML = `<div class="score-card"><span class="eyebrow">SKATE SCAPE</span><strong id="score">0</strong><span id="run-clock">FREE SKATE</span><span id="skill"></span><div class="xp-track"><i id="xp-bar"></i></div><div id="special"><span id="special-label">SPECIAL ATTACK 0%</span><div class="spec-track"><i id="spec-fill"></i></div></div></div><div class="goal-card"><span class="eyebrow" id="goal-title">NEXT QUEST</span><span id="next-goal"></span><button id="pause-game" aria-label="Pause game">Ⅱ</button></div><div class="combo-card"><b id="combo-flash"></b><span id="rider-state"></span><em id="combo-tricks"></em><strong id="combo-text"></strong><span class="link-track"><i id="link-bar"></i></span></div><div id="hint-line" hidden></div><div id="unlock-card" hidden></div><div id="race-card" hidden></div><div id="race-countdown" hidden></div><div id="balance"><span>Balance · A / D</span><div class="balance-track"><i id="balance-marker"></i></div></div><div id="quest-toast"></div><div class="control-strip"><span id="controls-a"></span><span id="controls-b"></span><span id="controls-c"></span><button id="practice-button">P · Training grounds</button><button id="help-button">H · Controls</button></div>`;
@@ -87,10 +98,10 @@ export class GameUI {
   }
   togglePause() { if (this.menu === 'pause' || this.menu === 'help' || this.menu === 'teleport') this.resume(); else this.show('pause'); }
   private teleport(place: LocalPlace) { this.resume(); this.actions.teleport(place); }
-  resume() { this.menu = null; this.paused = false; this.layer.hidden = true; }
+  resume() { this.menu = null; this.paused = false; this.layer.hidden = true; document.body.classList.remove('menu-open'); }
   pause() { if (!this.paused) this.show('pause'); }
   show(kind: 'title' | 'pause' | 'help' | 'results' | 'teleport') {
-    this.menu = kind; this.paused = true; this.actions.pause(); this.layer.hidden = false;
+    this.menu = kind; this.paused = true; this.actions.pause(); this.layer.hidden = false; document.body.classList.add('menu-open');
     const title = kind === 'title' ? `${this.areaName.toUpperCase()} LOCALS` : kind === 'results' ? 'RUN COMPLETE' : kind === 'help' ? 'FIND YOUR LINE' : kind === 'teleport' ? 'TELEPORT' : 'TAKE A BREATHER';
     this.panel.innerHTML = `<span class="eyebrow">SKATE SCAPE</span><h1>${title}</h1><p class="menu-intro"></p><div class="menu-actions"></div><div class="menu-details"></div><div class="tier-picker"></div><div class="pet-picker"></div><div class="board-picker"></div><footer></footer>`;
     const intro = this.panel.querySelector<HTMLElement>('.menu-intro')!, buttons = this.panel.querySelector<HTMLElement>('.menu-actions')!, details = this.panel.querySelector<HTMLElement>('.menu-details')!;
@@ -100,12 +111,12 @@ export class GameUI {
     const start = (mode: 'free' | 'run', training: boolean) => { this.actions.start(mode, training); this.resume(); };
     if (kind === 'title') {
       intro.textContent = 'Skate the castle paths, learn a new trick, and earn your place in Gielinor.';
-      button('Start a 2-minute run', () => start('run', true), true); button(`Free skate in ${this.areaName}`, () => start('free', false)); button('Training grounds', () => start('free', true));
+      button('Start a 2-minute run', () => start('run', true), true); button(`Free skate in ${this.areaName}`, () => start('free', false)); button('Training grounds', () => start('free', true)); if (this.touch) button('How to play', () => this.show('help'));
     } else if (kind === 'results') {
       intro.textContent = `${this.career.runScore.toLocaleString()} points · best run ${this.career.profile.bestRun.toLocaleString()}`;
       button('Retry run', () => start('run', true), true); button('Keep free skating', () => { this.career.start('free'); this.resume(); });
     } else if (kind === 'teleport') {
-      intro.textContent = 'Cast a teleport to skate somewhere new · press 1–9, or T to close · Tab opens the world map';
+      intro.textContent = this.touch ? 'Cast a teleport to skate somewhere new.' : 'Cast a teleport to skate somewhere new · press 1–9, or T to close · Tab opens the world map';
       // grouped by kingdom, in the order they first appear
       for (const region of [...new Set(this.places.map((place) => place.region))]) {
         const heading = document.createElement('h2'); heading.className = 'teleport-region'; heading.textContent = region;
@@ -115,14 +126,15 @@ export class GameUI {
           const el = document.createElement('button'); el.className = 'teleport';
           const done = ALL_CHALLENGES.filter((c) => c.place === place.id && this.career.profile.challenges.includes(c.id)).length;
           const status = place.region === 'Races' ? (['', 'Bronze', 'Silver', 'Gold'][this.career.profile.raceMedal[place.id.slice(5)] ?? 0] ?? '') : place.region === 'Landmarks' ? '' : `${done}/5`;
-          el.innerHTML = `<b>${index < 9 ? `${index + 1} · ` : ''}${place.name}</b><span>${place.blurb}</span><i>${status}</i>`;
+          el.innerHTML = `<b>${index < 9 && !this.touch ? `${index + 1} · ` : ''}${place.name}</b><span>${place.blurb}</span><i>${status}</i>`;
           el.onclick = () => this.teleport(place); list.append(el);
         });
         details.append(heading, list);
       }
       button('Stay here', () => this.resume());
-    } else { intro.textContent = 'Your line will wait. Progress saves on this browser.'; button('Resume skating', () => this.resume(), true); button('Watch replay', () => { this.resume(); this.actions.replay(); }); button('Start a new run', () => start('run', true)); button('Visit training grounds', () => { this.actions.practice(); this.resume(); }); }
-    if (kind === 'help') {
+    } else { intro.textContent = 'Your line will wait. Progress saves on this browser.'; button('Resume skating', () => this.resume(), true); button('Watch or save replay', () => { this.resume(); this.actions.replay(); }); button('Start a new run', () => start('run', true)); button('Visit training grounds', () => { this.actions.practice(); this.resume(); }); if (this.touch && kind === 'pause') button('How to play', () => this.show('help')); }
+    if (kind === 'help' && this.touch) details.innerHTML = TOUCH_HELP;
+    else if (kind === 'help') {
       details.innerHTML = [
         '<p><b>Ride:</b> W pushes, S brakes, A/D steer. At speed, S + A/D throws a powerslide. Hills speed you up and slow you down; stall on a bank and you roll back fakie. Ride into a wall and you turn along it; a hard knock is a Bonk (a little slower, combo kept) and only a very hard hit bails. Small plants and rocks are ridden through. Shorelines and the edge of the map glance you along them. V switches follow/free camera; drag to look around. Anything between the camera and you turns see-through.</p>',
         '<p><b>Air:</b> hold Space to crouch, release to ollie (hold longer to go higher). Kickers launch you. From level 20, Space in the air beside a wall is a wallplant that kicks you up off it; from level 30, Space again in the air is an Agility leap (a second jump) to reach roofs and high ledges. In an ollie A/D spin; rolling off a ledge, A/D steers your line instead, and the direction you hold picks the trick: <b>Q</b> kickflip · A heelflip · D double kickflip · W hardflip · S impossible. <b>E</b> shove-it · A varial heelflip · D varial kickflip · W 360 shove-it · S 360 flip. <b>C</b> (hold) indy · W nosegrab · S tailgrab · A melon · D method; let go before you land.</p>',
@@ -131,7 +143,7 @@ export class GameUI {
         '<p><b>Quarter pipes:</b> ride up, fly straight up out of the lip and come back in. Tap A/D in the air to spin 180 and land forward (otherwise you come down fakie); Shift catches the coping.</p>',
         '<p><b>Special attack:</b> the bar under your score is RuneScape\'s special attack. Points from a combo fill it; it drains while you cruise and empties when you bail. When it says SPECIAL READY, your next special trick is worth a lot more: in the air Shift+Q is a Rune flip (1,500), Shift+E a Teleport shove (1,800), Shift+C a Dragonfire grab (700 a second), and Shift+Q on a rail turns your grind into a Godsword grind (no wobble, 500 a second).</p>',
         '<p><b>Gaps:</b> fly over water and land on dry ground (Water gap), drop more than 2.5 m (Big drop) or hang in the air over 1.3 s (Hang time) for bonus points.</p>',
-        '<p><b>Replay:</b> Backspace (or Watch replay in the pause menu) plays back your last 20 seconds: Space play/pause, A/D scrub, W/S speed, drag to orbit, Backspace to skate on.</p>',
+        '<p><b>Replay:</b> Backspace (or Watch or save replay in the pause menu) plays back your last 20 seconds: Space play/pause, A/D scrub, W/S speed, V saves it as a video, drag to orbit, Backspace to skate on.</p>',
         '<p><b>Freedom:</b> Z sets a session marker (with your speed), X takes you back. B opens quick drop: 1–6 kicker, quarter pipe, rail, ledge, funbox, bank · Q/E rotate · WASD move · Space place · Backspace remove · B done. G casts Surge (8 s cooldown). T teleports to a town; Tab opens the world map (click a town to go there).</p>',
         '<p><b>Progress:</b> every town has five challenges from bronze (Easy) to rune (Grandmaster). Combos and challenges give Skateboarding XP, levels 1–99, and levels unlock new skills (wallplant, Agility leap, bigger pops, Iron knees and more; the pause menu lists them). Each town also hides five runes above its grind lines (look for the coloured beams): 1,500 XP each, 15,000 for the set. Banked combos earn a metal rating, Bronze to Third-age.</p>',
         '<p><b>Explore:</b> F walk/skate, R random outfit, G (on foot) body type, 1–0 emotes, P training grounds, Escape pauses.</p>',
@@ -146,7 +158,7 @@ export class GameUI {
       const guide = document.createElement('ul'); guide.className = 'skill-guide';
       for (const unlock of UNLOCKS) {
         const item = document.createElement('li'); item.className = level >= unlock.level ? 'got' : '';
-        item.innerHTML = `<i>${unlock.level}</i><b>${unlock.name}</b><span>${unlock.text}</span>`; guide.append(item);
+        item.innerHTML = `<i>${unlock.level}</i><b>${unlock.name}</b><span>${this.touch ? touchText(unlock.text) : unlock.text}</span>`; guide.append(item);
       }
       details.append(guide);
       const spots = document.createElement('div'); spots.className = 'spot-list';
@@ -202,7 +214,7 @@ export class GameUI {
     const footer = this.panel.querySelector('footer')!;
     const sound = document.createElement('button'); sound.textContent = `Sound: ${this.career.profile.sound ? 'on' : 'off'}`;
     sound.onclick = () => { this.career.profile.sound = !this.career.profile.sound; this.career.save(); this.show(kind); }; footer.append(sound);
-    const hints = document.createElement('button'); hints.textContent = `Key hints: ${this.career.profile.hints ? 'on' : 'off'}`;
+    const hints = document.createElement('button'); hints.textContent = `${this.touch ? 'Hints' : 'Key hints'}: ${this.career.profile.hints ? 'on' : 'off'}`;
     hints.onclick = () => { this.career.profile.hints = !this.career.profile.hints; this.career.save(); this.show(kind); }; footer.append(hints);
     const stats = document.createElement('span'); stats.textContent = `Best combo ${this.career.profile.bestCombo.toLocaleString()} · quests ${this.career.profile.completed.length}/${GOALS.length}`; footer.append(stats);
   }
@@ -228,7 +240,7 @@ export class GameUI {
     // RS special attack bar
     const ready = skater.special >= 0.999;
     this.specialFill.style.width = `${(skater.special * 100).toFixed(1)}%`;
-    this.specialLabel.textContent = ready ? 'SPECIAL READY · SHIFT + Q / E / C' : `SPECIAL ATTACK ${Math.floor(skater.special * 100)}%`;
+    this.specialLabel.textContent = ready ? this.touch ? 'SPECIAL READY · ANY TRICK' : 'SPECIAL READY · SHIFT + Q / E / C' : `SPECIAL ATTACK ${Math.floor(skater.special * 100)}%`;
     this.specialBox.classList.toggle('ready', ready); this.specialBox.hidden = !skating;
     if (skating) {
       const fakie = skater.fakie && ['push', 'ride', 'land', 'crouch'].includes(skater.phase) ? ' fakie' : '';
@@ -254,7 +266,7 @@ export class GameUI {
       this.last = { total: skater.totalScore, count: skater.comboCount };
     } else {
       this.state.textContent = 'On foot';
-      this.combo.textContent = `Explore ${this.areaName} · press F to skate again`; this.combo.className = ''; this.tricks.textContent = '';
+      this.combo.textContent = `Explore ${this.areaName} · ${this.touch ? 'tap Skate' : 'press F'} to skate again`; this.combo.className = ''; this.tricks.textContent = '';
     }
     const level = levelForXp(this.career.profile.xp);
     this.skill.textContent = `Skateboarding ${level} · ${this.career.profile.xp.toLocaleString('en-GB')} XP`;
@@ -274,7 +286,7 @@ export class GameUI {
     const now = performance.now();
     if (now > this.unlockTime && this.career.unlocked.length) {
       const unlock = this.career.unlocked.shift()!;
-      this.unlockCard.innerHTML = `<span class="eyebrow">NEW SKILL · LEVEL ${unlock.level}</span><b>${unlock.name}</b><span>${unlock.text}</span>`;
+      this.unlockCard.innerHTML = `<span class="eyebrow">NEW SKILL · LEVEL ${unlock.level}</span><b>${unlock.name}</b><span>${this.touch ? touchText(unlock.text) : unlock.text}</span>`;
       this.unlockCard.hidden = false; this.unlockTime = now + 7000;
     } else if (now > this.unlockTime) this.unlockCard.hidden = true;
     this.balance.hidden = !skater.manual && !skater.grinding; this.marker.style.left = `${50 + skater.balance * 45}%`;

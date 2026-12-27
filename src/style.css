@@ -1,4 +1,5 @@
 :root { color-scheme: dark; font-family: Georgia, 'Times New Roman', serif; color: #f1e5c6; }
+html, body { overscroll-behavior: none; }
 body { margin: 0; overflow: hidden; background: #10231d; }
 canvas { display: block; outline: none; }
 button { font: 600 13px system-ui, sans-serif; color: #ecdfba; background: #1f3b32; border: 1px solid #71816a; border-radius: 4px; padding: 10px 15px; cursor: pointer; transition: background .15s; }
@@ -44,7 +45,7 @@ button.selected { border-color: #e9cb86; box-shadow: inset 0 0 0 1px #e9cb86; }
 #world-map { position: fixed; inset: 0; display: grid; place-content: center; gap: 8px; background: #081b16c9; z-index: 20; }
 #world-map[hidden] { display: none; }
 #world-map canvas { border: 3px solid #8a7a4d; border-radius: 6px; box-shadow: 0 10px 40px #000c; cursor: pointer; image-rendering: pixelated; }
-.world-map-head { display: flex; justify-content: space-between; color: #e9dfc4; font: 12px system-ui, sans-serif; }
+.world-map-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; color: #e9dfc4; font: 12px system-ui, sans-serif; }
 #skill { display: block; margin-top: 6px; font-size: 10px; letter-spacing: 0.04em; opacity: 0.9; }
 .xp-track { margin-top: 4px; height: 4px; background: #0b1a14; border-radius: 3px; overflow: hidden; }
 .xp-track i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #d4b674, #f6e3a1); }
@@ -71,13 +72,21 @@ button.selected { border-color: #e9cb86; box-shadow: inset 0 0 0 1px #e9cb86; }
 #special.ready #special-label { color: #f6e27a; }
 #special.ready .spec-track i { background: linear-gradient(90deg, #d2a51c, #fff07a); animation: spec-glow 0.9s ease-in-out infinite alternate; }
 @keyframes spec-glow { from { box-shadow: 0 0 2px #fff07a; filter: brightness(1); } to { box-shadow: 0 0 10px #fff07a; filter: brightness(1.35); } }
-/* replay overlay; the live HUD hides while it plays */
-#game-ui.replaying .combo-card, #game-ui.replaying .control-strip, #game-ui.replaying #balance { display: none; }
-#replay { position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); width: min(640px, 90vw); padding: 12px 16px; background: #0b1a14d9; border: 1px solid #8a7a4d; border-radius: 6px; color: #e9dfc4; font: 12px system-ui, sans-serif; z-index: 10; }
-.replay-head { display: flex; justify-content: space-between; } .replay-head b { color: #ff6b5a; letter-spacing: 0.12em; }
-.replay-track { margin: 8px 0; height: 6px; background: #1d2b25; border-radius: 3px; overflow: hidden; } .replay-track i { display: block; height: 100%; background: #d4b674; }
-.replay-combo { text-align: center; min-height: 34px; } .replay-combo em { display: block; font: italic 600 13px Georgia, serif; } .replay-combo strong { font: 700 20px Georgia, serif; color: #ffd76a; }
-.replay-keys { text-align: center; opacity: 0.7; font-size: 11px; margin-top: 4px; }
+/* replay controls; the live HUD hides while it plays */
+body.replaying #game-ui .combo-card, body.replaying #game-ui .control-strip, body.replaying #game-ui #balance, body.replaying #game-ui #hint-line { display: none; }
+#replay { position: fixed; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom)); transform: translateX(-50%); width: min(640px, 92vw); box-sizing: border-box; padding: 12px 16px; background: #0b1a14d9; border: 1px solid #8a7a4d; border-radius: 6px; color: #e9dfc4; font: 12px system-ui, sans-serif; z-index: 10; }
+.replay-head { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; } .replay-head b { color: #ff6b5a; letter-spacing: 0.12em; }
+.replay-track { display: block; width: 100%; height: 28px; margin: 0; accent-color: #d4b674; cursor: pointer; touch-action: none; }
+.replay-buttons { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; } .replay-buttons button { min-height: 40px; }
+.replay-combo { text-align: center; } .replay-combo em { display: block; font: italic 600 13px Georgia, serif; } .replay-combo strong { font: 700 20px Georgia, serif; color: #ffd76a; }
+.replay-note { margin: 8px 0 0; text-align: center; color: #ffd0c8; }
+.replay-keys { text-align: center; opacity: 0.7; font-size: 11px; margin-top: 8px; }
+/* while the video records only its progress and Cancel stay */
+#replay.recording .replay-track { pointer-events: none; } #replay.recording .replay-buttons button:not(.primary), #replay.recording .replay-keys, #replay.recording .replay-combo { display: none; }
+#clip-panel { position: fixed; inset: 0; z-index: 30; display: grid; place-content: center; justify-items: center; gap: 12px; padding: 16px; background: #081b16e0; color: #e9dfc4; font: 13px system-ui, sans-serif; text-align: center; }
+#clip-panel video { max-width: min(92vw, 900px); max-height: calc(100vh - 150px); max-height: calc(100dvh - 150px); border: 2px solid #8a7a4d; border-radius: 6px; background: #000; }
+#clip-panel p { margin: 0; }
+#clip-panel a { display: grid; place-items: center; box-sizing: border-box; min-height: 40px; padding: 0 15px; font-weight: 600; color: #ecdfba; background: #1f3b32; border: 1px solid #71816a; border-radius: 4px; text-decoration: none; }
 /* deck picker swatches in the deck's own colours */
 .board-picker { display: flex; flex-wrap: wrap; gap: 5px; }
 .board-picker button.deck { background: var(--deck); color: var(--ink); border: 1px solid #0006; font-size: 11px; padding: 5px 8px; }
@@ -162,3 +171,51 @@ button.selected { border-color: #e9cb86; box-shadow: inset 0 0 0 1px #e9cb86; }
 #race-card .medals .gold { background: #e9c24a; } #race-card .medals .silver { background: #c9ced2; } #race-card .medals .bronze { background: #c08350; }
 #race-card .ghost { font-weight: 700; } #race-card .ghost.ahead { color: #ff8a7a; } #race-card .ghost.behind { color: #8df08d; }
 #race-countdown { position: absolute; top: 34%; left: 50%; transform: translate(-50%, -50%); font: 700 96px Georgia, serif; color: #ffd76a; text-shadow: 0 4px 18px #000c; pointer-events: none; }
+
+/* ---- touch screens: thumbs at the bottom, a smaller HUD out of their way ---- */
+#touch { --u: clamp(50px, 15vmin, 74px); --left: env(safe-area-inset-left); --right: env(safe-area-inset-right); --bottom: env(safe-area-inset-bottom); --top: env(safe-area-inset-top); position: fixed; inset: 0; z-index: 5; pointer-events: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+#touch button { pointer-events: auto; touch-action: none; }
+#touch .stick-zone { position: absolute; left: 0; bottom: 0; width: 40%; height: 62%; pointer-events: auto; touch-action: none; }
+/* resting at the bottom left until a thumb lands, then under the thumb */
+#touch .stick { position: absolute; left: calc(var(--left) + 84px); top: calc(100% - var(--bottom) - 88px); width: 116px; height: 116px; margin: -58px 0 0 -58px; box-sizing: border-box; border-radius: 50%; border: 2px solid #f1e5c666; background: #10231d40; opacity: 0.65; }
+#touch .stick.on { opacity: 1; background: #10231d66; }
+#touch .stick i { position: absolute; left: 50%; top: 50%; width: 50px; height: 50px; margin: -25px 0 0 -25px; border-radius: 50%; background: #f1e5c6b3; box-shadow: 0 2px 8px #0008; }
+#touch .touch-button { --d: 1; --x: 1; --y: 1; position: absolute; box-sizing: border-box; width: calc(var(--u) * var(--d)); height: calc(var(--u) * var(--d)); right: calc(var(--right) + var(--u) * (var(--x) - var(--d) / 2)); bottom: calc(var(--bottom) + var(--u) * (var(--y) - var(--d) / 2)); padding: 0; border-radius: 50%; border: 2px solid #f1e5c680; background: #17352bb3; color: #fbf3dc; font: 700 12px system-ui, sans-serif; text-shadow: 0 1px 2px #000a; }
+#touch .at-main { --d: 1.45; --x: 1; --y: 1; font-size: 16px; background: #d6b268d9; color: #172c25; border-color: #ffeec0; text-shadow: none; }
+#touch .at-flip { --x: 2.4; --y: 0.8; } #touch .at-shove { --x: 2.05; --y: 1.95; } #touch .at-grab { --x: 0.85; --y: 2.4; }
+#touch .at-manual { --d: 0.9; --x: 3.5; --y: 0.65; font-size: 11px; } #touch .at-catch { --d: 0.9; --x: 3.15; --y: 1.75; font-size: 11px; } #touch .at-surge { --d: 0.9; --x: 1.9; --y: 3.1; font-size: 11px; }
+#touch .touch-button.down { background: #f1e5c6; color: #172c25; text-shadow: none; }
+#touch .waiting { opacity: 0.55; }
+#touch.special .at-flip, #touch.special .at-shove, #touch.special .at-grab { border-color: #fff07a; background: #a37a12e6; box-shadow: 0 0 14px #fff07a; }
+#touch .touch-action { position: absolute; left: 50%; top: 40%; transform: translateX(-50%); padding: 14px 22px; font-size: 15px; background: #d6b268; color: #172c25; border-color: #ffeec0; box-shadow: 0 4px 18px #0008; }
+#touch .touch-bar { position: absolute; top: calc(var(--top) + 10px); right: calc(var(--right) + 122px); display: flex; gap: 6px; }
+#touch .touch-bar button { min-width: 44px; height: 44px; padding: 0 12px; background: #17352bd9; }
+#touch .touch-sheet { position: absolute; top: calc(var(--top) + 62px); right: calc(var(--right) + 122px); display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 8px; background: #0b1a14f2; border: 1px solid #8a7a4d; border-radius: 6px; z-index: 2; }
+#touch .touch-sheet button { min-height: 44px; }
+body.touch { -webkit-user-select: none; user-select: none; }
+body.touch button { touch-action: manipulation; }
+body.touch #pause-game, body.touch .control-strip, body.touch .replay-keys, body.touch #rider-state, body.touch #chatbox { display: none; }
+body.touch #minimap { top: calc(env(safe-area-inset-top) + 8px); right: calc(env(safe-area-inset-right) + 10px); width: 100px; height: 100px; pointer-events: auto; }
+body.touch #compass { top: calc(env(safe-area-inset-top) + 4px); right: calc(env(safe-area-inset-right) + 88px); width: 24px; height: 24px; font-size: 10px; }
+body.touch.menu-open #minimap, body.touch.menu-open #compass, body.touch.replaying #minimap, body.touch.replaying #compass, body.touch.replaying .goal-card { display: none; }
+body.touch .score-card { left: calc(env(safe-area-inset-left) + 10px); top: calc(env(safe-area-inset-top) + 8px); padding: 7px 12px; gap: 1px; } body.touch .score-card strong { font-size: 24px; } body.touch #skill { margin-top: 2px; } body.touch #special { margin-top: 4px; }
+body.touch .goal-card { left: calc(env(safe-area-inset-left) + 10px); right: auto; top: calc(env(safe-area-inset-top) + 132px); max-width: 190px; padding: 6px 10px; font-size: 11px; line-height: 1.3; opacity: 0.85; } body.touch .goal-card .eyebrow { font-size: 9px; letter-spacing: 0.08em; margin-bottom: 2px; }
+body.touch .combo-card { bottom: calc(env(safe-area-inset-bottom) + 14px); width: 32vw; } body.touch .combo-card strong { font-size: 13px; padding: 5px 9px; } body.touch .combo-card strong.live { font-size: 22px; } body.touch #combo-tricks { font-size: 12px; } body.touch #combo-flash { font-size: 26px; }
+body.touch #hint-line { bottom: auto; top: calc(env(safe-area-inset-top) + 66px); max-width: 44vw; font-size: 12px; }
+body.touch #quest-toast { top: calc(env(safe-area-inset-top) + 64px); padding: 8px 14px; font-size: 13px; max-width: 44vw; } body.touch #unlock-card { top: calc(env(safe-area-inset-top) + 112px); padding: 8px 14px; }
+body.touch #race-card { top: calc(env(safe-area-inset-top) + 62px); min-width: 0; padding: 5px 12px; font-size: 11px; } body.touch #race-card strong { font-size: 20px; }
+/* one message at a time: a reward or a new skill covers the hint */
+body.touch #game-ui:has(#quest-toast:not([hidden])) #hint-line, body.touch #game-ui:has(#unlock-card:not([hidden])) #hint-line { display: none; }
+body.touch #balance { width: min(300px, 44vw); top: 36%; }
+body.touch #menu-layer { padding: calc(env(safe-area-inset-top) + 10px) calc(env(safe-area-inset-right) + 10px) calc(env(safe-area-inset-bottom) + 10px) calc(env(safe-area-inset-left) + 10px); }
+body.touch .menu-panel { width: 100%; max-width: 720px; box-sizing: border-box; padding: 18px; max-height: calc(100dvh - 20px); -webkit-overflow-scrolling: touch; } body.touch .menu-panel h1 { margin: 6px 0; } body.touch .menu-actions { margin: 12px 0; } body.touch .menu-panel button { min-height: 44px; }
+body.touch #replay { padding: 8px 12px; bottom: calc(8px + env(safe-area-inset-bottom)); }
+/* upright phones: the trick buttons fill the bottom, so the combo and the hints sit above them */
+@media (orientation: portrait) {
+  body.touch .combo-card { bottom: calc(env(safe-area-inset-bottom) + clamp(50px, 15vmin, 74px) * 3.75); width: 92vw; }
+  body.touch #hint-line, body.touch #quest-toast, body.touch #race-card { top: calc(env(safe-area-inset-top) + 196px); max-width: 88vw; width: max-content; box-sizing: border-box; }
+  body.touch #unlock-card { top: calc(env(safe-area-inset-top) + 244px); width: max-content; max-width: 88vw; box-sizing: border-box; }
+  body.touch #balance { width: 70vw; top: 38%; }
+  body.touch #touch .touch-bar { top: calc(var(--top) + 116px); right: calc(var(--right) + 10px); } body.touch #touch .touch-sheet { top: calc(var(--top) + 168px); right: calc(var(--right) + 10px); }
+  #touch .stick-zone { height: 46%; }
+}

@@ -30,6 +30,14 @@ export interface CacheSource {
  */
 export const DEFAULT_BLOCK = 32 << 20;
 
+/**
+ * Block size on phones. The cache's groups are scattered over the file, so small blocks fetch far less of it: the start
+ * needs about 17 MB in 64 KB blocks against the whole 95 MB. Neighbouring blocks share a request (see load).
+ */
+export const LITE_BLOCK = 64 << 10;
+/** most bytes one request asks for when neighbouring blocks are read together (one block when blocks are bigger) */
+const MAX_RUN = 4 << 20;
+
 /** The commit the game is pinned to (2026-10-02); its cache is byte-identical to the one ASSET_SETUP.md downloads. */
 export const GITLAB_REF = 'bea45a9e93592b567f9b9293b82a36c8773244be';
 
@@ -92,15 +100,23 @@ export class Fetcher {
 
   constructor(private readonly options: FetcherOptions = {}) {}
 
+  /** Cached copies of `keys` (undefined for the ones that aren't kept). */
+  async kept(keys: string[]): Promise<(Uint8Array | undefined)[]> {
+    const hits = this.options.cache ? await this.options.cache.get(keys).catch(() => keys.map(() => undefined)) : keys.map(() => undefined);
+    for (const hit of hits) if (hit) { this.stats.cacheHits++; this.stats.cacheBytes += hit.length; }
+    return hits;
+  }
+  /** Keeps fetched data for the next visit. Storage full or unavailable: it's just fetched again next time. */
+  async keep(entries: [string, Uint8Array][]) { await this.options.cache?.put(entries).catch(() => {}); }
+
   /** Cached copies of `keys`, then `load` for the rest (results in key order). */
   async cached(keys: string[], load: (i: number) => Promise<Uint8Array>): Promise<Uint8Array[]> {
-    const hits = this.options.cache ? await this.options.cache.get(keys).catch(() => keys.map(() => undefined)) : keys.map(() => undefined);
+    const hits = await this.kept(keys);
     return Promise.all(keys.map(async (key, i) => {
       const hit = hits[i];
-      if (hit) { this.stats.cacheHits++; this.stats.cacheBytes += hit.length; return hit; }
+      if (hit) return hit;
       const data = await load(i);
-      // storage full or unavailable: just fetch it again next time
-      if (this.options.cache) await this.options.cache.put([[key, data]]).catch(() => {});
+      await this.keep([[key, data]]);
       return data;
     }));
   }
@@ -109,8 +125,9 @@ export class Fetcher {
     for (let attempt = 0; ; attempt++) {
       await this.slot();
       let response: Response;
+      // no-store: the browser's own cache would let only one request for a URL run at a time, and these all share one
       try {
-        response = await (this.options.fetch ?? fetch)(url, range ? { headers: { Range: `bytes=${range[0]}-${range[1] - 1}` } } : {});
+        response = await (this.options.fetch ?? fetch)(url, range ? { headers: { Range: `bytes=${range[0]}-${range[1] - 1}` }, cache: 'no-store' } : {});
       } catch (e) {
         this.release();
         if (attempt < 2) { await sleep(1000 * 2 ** attempt); continue; }
@@ -188,6 +205,8 @@ export class RemoteCache {
   private loading = new Map<number, Promise<void>>();
   /** chains that left the blocks their length predicted */
   chainMisses = 0;
+  /** blocks a synchronous read ran into and didn't find, also when the caller swallowed the error (whileLoading) */
+  private readonly missed = new Set<number>();
 
   private idx = new Map<number, Uint8Array>();
   private all: Promise<void> | null = null;
@@ -263,6 +282,7 @@ export class RemoteCache {
     for (let b = Math.floor((missing * SECTOR) / this.blockSize); b <= Math.floor(end / this.blockSize); b++) if (!this.blocks.has(b)) blocks.push(b);
     // a missing sector whose blocks are all loaded lies past the end of the file
     if (!blocks.length) return null;
+    for (const b of blocks) this.missed.add(b);
     throw new MissingBlocksError(blocks);
   }
 
@@ -282,15 +302,33 @@ export class RemoteCache {
   }
 
   async load(blocks: Iterable<number>) {
-    const wanted = [...new Set(blocks)].filter((b) => !this.blocks.has(b));
-    for (const b of wanted) {
-      if (this.loading.has(b)) continue;
-      const job = this.fetcher.cached([`${this.source.id}/dat2#${this.blockSize}:${b}`], () => this.fetcher.get(this.source.cacheFile('main_file_cache.dat2'), [b * this.blockSize, (b + 1) * this.blockSize]))
-        .then(([data]) => { this.blocks.set(b, data); })
-        .finally(() => this.loading.delete(b));
-      this.loading.set(b, job);
+    const wanted = [...new Set(blocks)].filter((b) => !this.blocks.has(b)), fresh = wanted.filter((b) => !this.loading.has(b)).sort((a, b) => a - b);
+    if (fresh.length) {
+      const jobs = this.fetchRuns(fresh);
+      for (const b of fresh) this.loading.set(b, jobs.then((byBlock) => byBlock.get(b)).finally(() => this.loading.delete(b)));
     }
     await Promise.all(wanted.map((b) => this.loading.get(b) ?? Promise.resolve()));
+  }
+
+  /** Blocks from the block cache, the rest from the network with neighbours in one request; a promise for each block. */
+  private async fetchRuns(sorted: number[]) {
+    const key = (b: number) => `${this.source.id}/dat2#${this.blockSize}:${b}`, most = Math.max(1, Math.floor(MAX_RUN / this.blockSize));
+    const kept = await this.fetcher.kept(sorted.map(key)), jobs = new Map<number, Promise<void>>(), runs: number[][] = [];
+    sorted.forEach((b, i) => {
+      const data = kept[i];
+      if (data) { this.blocks.set(b, data); jobs.set(b, Promise.resolve()); return; }
+      const run = runs[runs.length - 1];
+      if (run && run[run.length - 1] === b - 1 && run.length < most) run.push(b); else runs.push([b]);
+    });
+    for (const run of runs) {
+      const job = this.fetcher.get(this.source.cacheFile('main_file_cache.dat2'), [run[0] * this.blockSize, (run[run.length - 1] + 1) * this.blockSize]).then(async (data) => {
+        const parts = run.map((b, i): [number, Uint8Array] => [b, run.length === 1 ? data : data.slice(i * this.blockSize, (i + 1) * this.blockSize)]);
+        await this.fetcher.keep(parts.map(([b, part]) => [key(b), part]));
+        for (const [b, part] of parts) this.blocks.set(b, part);
+      });
+      for (const b of run) jobs.set(b, job);
+    }
+    return jobs;
   }
 
   /**
@@ -309,13 +347,17 @@ export class RemoteCache {
     }
   }
 
-  /** Runs `read` (a synchronous build over this cache), loading any block it runs into and starting over. */
+  /**
+   * Runs `read` (a synchronous build over this cache), loading any block it runs into and starting over. Builds skip
+   * configs they can't read, so a run that swallowed a missing block counts as unfinished too.
+   */
   async whileLoading<T>(read: () => T): Promise<T> {
     for (;;) {
-      try { return read(); } catch (e) {
-        if (!(e instanceof MissingBlocksError)) throw e;
-        await this.load(e.blocks);
-      }
+      this.missed.clear();
+      let result: { value: T } | null = null;
+      try { result = { value: read() }; } catch (e) { if (!this.missed.size) throw e; }
+      if (!this.missed.size) return result!.value;
+      await this.load([...this.missed]);
     }
   }
 
