@@ -18,7 +18,10 @@ import { Career } from './game/career.ts';
 import { GameUI } from './game/ui.ts';
 import { SkateAudio } from './game/audio.ts';
 import { PadInput } from './game/gamepad.ts';
-import { PerformanceMonitor } from './game/performance.ts';
+import { PerformanceMonitor, RenderScaler } from './game/performance.ts';
+import { prefersLiteDownload, TouchControls } from './game/touch.ts';
+import { CLIP, ClipRecorder } from './game/clip.ts';
+import { ReplayBar } from './game/replay-bar.ts';
 import { FIRE_COLORS, GOLD_COLORS, GrindSparks, RUNE_COLORS, SURGE_COLORS } from './game/sparks.ts';
 import { placesIn, type LocalPlace } from './game/places.ts';
 import { SessionMarker } from './game/marker.ts';
@@ -74,12 +77,15 @@ const keys = new GameInput(); const pad = new PadInput(); const audio = new Skat
 const monitor = new PerformanceMonitor(renderer);
 addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
 
+/** the on-screen controls' state while they're hidden */
+const IDLE_TOUCH = { special: false, grounded: true, surge: 0, action: null };
+
 async function main() {
   const local = SOURCE === 'gitlab' ? null : AREA ? (SOURCE === 'local' || await exported(AREA) ? AREA : null) : await firstExportedArea();
   if (SOURCE === 'local' && !local) throw new Error('No exported map in public/world. Run the exporters (docs/ASSET_SETUP.md) or drop ?source=local to build the world from GitLab.');
   let remote: RemoteWorld | null = null;
   if (local) AREA = local;
-  else { AREA ||= 'gielinor'; remote = await RemoteWorld.open(AREA, (text) => { loading.textContent = text; }); }
+  else { AREA ||= 'gielinor'; remote = await RemoteWorld.open(AREA, (text) => { loading.textContent = text; }, prefersLiteDownload()); }
   const base = remote ? remote.base : `${ASSET_BASE}world/${AREA}`, playerBase = `${ASSET_BASE}player`;
   const manifest = remote ? remote.manifest : await loadJson<WorldManifest>(`${base}/manifest.json`);
   loading.textContent = `Opening ${manifest.name}…`;
@@ -206,8 +212,39 @@ async function main() {
   ui = new GameUI(career, {
     start: (mode, training) => { career.start(mode); skater.totalScore = 0; skater.drainEvents(); relocate(training ? park.spawn : home); },
     practice: () => relocate(park.spawn), board: (index) => board.setDesign(DECKS[index] ?? DECKS[0]), pause: () => keys.clear(), teleport: teleportTo,
-    replay: () => { if (skating && replay.begin()) chase.follow = true; },
+    replay: () => watchReplay(),
   }, [...places, ...raceSpots, ...landmarkSpots], areaName);
+  /** set once a phone or tablet is playing: its drawing resolution follows its speed */
+  let scaler: RenderScaler | null = null;
+  const touch = new TouchControls(keys, {
+    pause: () => ui.togglePause(), next: () => { if (drop) drop.kind = (drop.kind + 1) % PROP_KINDS.length; },
+    changed: (active) => { ui.setTouch(active); if (active && !(requestedRatio > 0)) scaler ??= new RenderScaler((scale) => renderer.setPixelRatio(scale), devicePixelRatio); },
+  });
+  const watchReplay = () => {
+    if (!skating || !replay.begin()) { if (skating) skater.message = 'Skate a little first · the replay keeps your last 20 seconds'; return; }
+    // (presses left over from skating would pause the replay or change its speed)
+    chase.follow = true; chase.turned = false; keys.clear(); replayBar.say('');
+  };
+  // a video of the replay: it plays once from the start while the recorder copies every frame
+  let clip: ClipRecorder | null = null, clipRatio = 1;
+  const endClip = () => { clip = null; audio.release(); renderer.setPixelRatio(clipRatio); };
+  const saveClip = () => {
+    if (clip) { clip.cancel(); endClip(); return; }
+    if (!replayBar.canSave) { replayBar.say('This browser can\'t record video. Try the newest Chrome, Safari or Firefox.'); return; }
+    replayBar.closeClip(); replayBar.say('');
+    try { clip = new ClipRecorder(renderer.domElement, audio.capture(), scaler && scaler.scale <= 1 && devicePixelRatio > 1 ? CLIP.light : CLIP.side); } catch (error) { console.error('Could not start the video', error); audio.release(); replayBar.say('The video could not be started in this browser.'); return; }
+    clipRatio = renderer.getPixelRatio(); renderer.setPixelRatio(clip.width / innerWidth);
+    replay.restart();
+  };
+  const finishClip = (recorder: ClipRecorder) => {
+    endClip(); replay.playing = false;
+    recorder.finish().then((made) => { if (replay.active) replayBar.showClip(made); }).catch((error) => { console.error('Could not save the video', error); replayBar.say('The video could not be saved. Try again.'); });
+  };
+  const closeReplay = () => { if (clip) { clip.cancel(); endClip(); } replay.stop(); replayBar.update(null); keys.clear(); chase.snap(skater.position, skater.cameraHeading); };
+  const replayBar = new ReplayBar({
+    toggle: () => { if (!clip) replay.playing = !replay.playing; }, faster: () => { if (!clip) replay.faster(); }, slower: () => { if (!clip) replay.slower(); },
+    seek: (fraction) => { if (!clip) replay.seek(fraction); }, save: saveClip, close: closeReplay,
+  });
   const ghost = new GhostRider(scene, wardrobe, anims, surfaces); let ghostPosition: THREE.Vector3 | null = null;
   // skate.-style session marker: Z drops it where you are (with your speed and direction), X takes you back
   const marker = new SessionMarker(scene);
@@ -220,15 +257,17 @@ async function main() {
   const boardBasis = new THREE.Matrix4(), surfaceUp = new THREE.Vector3(), surfaceNose = new THREE.Vector3(), surfaceSide = new THREE.Vector3(), riderTurn = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2);
   loading.hidden = true; performance.mark('scape-ready');
   const testing = new URLSearchParams(location.search).has('test');
-  if (testing) Object.assign(window, { __scape: { avatar, skater, board, camera, chase, scene, world, collision, stream, places, teleportTo, marker, props, runes, career, hints, crowd, chat, randomEvents, pet, races, ghost, landmarks } });
-  document.addEventListener('visibilitychange', () => { if (document.hidden) ui.pause(); }); addEventListener('beforeunload', () => career.save());
+  if (testing) Object.assign(window, { __scape: { avatar, skater, board, camera, chase, scene, world, collision, stream, places, teleportTo, marker, props, runes, career, hints, crowd, chat, randomEvents, pet, races, ghost, landmarks, replay, touch, renderer, saveClip } });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) return; if (clip) { saveClip(); replayBar.say('The video stopped because you left the game. Save it again.'); } if (!replay.active) ui.pause(); }); addEventListener('beforeunload', () => career.save());
   for (const token of park.tokens) if (career.profile.runes.includes(token.id)) { token.collected = true; token.mesh.visible = false; }
   const shadowCanvas = document.createElement('canvas'); shadowCanvas.width = shadowCanvas.height = 64;
   const shadowContext = shadowCanvas.getContext('2d')!; const gradient = shadowContext.createRadialGradient(32,32,2,32,32,30); gradient.addColorStop(0,'rgba(0,0,0,.4)'); gradient.addColorStop(1,'rgba(0,0,0,0)'); shadowContext.fillStyle = gradient; shadowContext.fillRect(0,0,64,64);
   const shadow = new THREE.Mesh(new THREE.PlaneGeometry(1.2,1.2), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(shadowCanvas), transparent: true, depthWrite: false })); shadow.rotation.x = -Math.PI / 2; scene.add(shadow);
   const emotes = ['Jig','Headbang','Spin','Zombie dance','Dance','Cheer','Jump for joy','Air guitar','Rabbit hop','Glass box'].filter((n) => avatar.seqNames().includes(n));
   const forward = new THREE.Vector3(), right = new THREE.Vector3(), move = new THREE.Vector3();
-  let previousTime = performance.now(), hudTime = 0;
+  let previousTime = performance.now(), lastFrame = 0, hudTime = 0;
+  /** what Enter does here (start a race, climb a tower), for the touch button */
+  let enterAction: string | null = null;
   /** world geometry between the camera and the rider turns see-through (the RS shader's cutout) */
   const aimCutout = () => { rsUniforms.cutCamera.value.copy(camera.position); rsUniforms.cutTarget.value.set(player.position.x, player.position.y + 1, player.position.z); rsUniforms.cutRadius.value = 1.1; };
   const frame = (time: number) => {
@@ -237,22 +276,32 @@ async function main() {
     const gamepad = pad.read();
     if (replay.active) {
       // replay: play the buffer back with a free orbit camera (drag); the live game waits
-      if (keys.takePress('Backspace') || keys.takePress('Escape') || gamepad.pause) { replay.stop(); ui.setReplay(null); keys.clear(); chase.snap(skater.position, skater.cameraHeading); }
-      else {
-        if (keys.takePress('Space')) replay.playing = !replay.playing;
-        if (keys.takePress('KeyW')) replay.faster(); if (keys.takePress('KeyS')) replay.slower();
-        replay.advance(dt, (Number(keys.has('KeyD')) - Number(keys.has('KeyA'))) * dt * 2.5);
+      if (keys.takePress('Backspace') || keys.takePress('Escape') || gamepad.pause) { if (clip) saveClip(); else if (replayBar.showingClip) replayBar.closeClip(); else closeReplay(); }
+      if (replay.active) {
+        if (keys.takePress('KeyV')) saveClip();
+        const space = keys.takePress('Space'), faster = keys.takePress('KeyW'), slower = keys.takePress('KeyS'), last = clip && replay.cursor + dt >= replay.end;
+        if (!clip) { if (space) replay.playing = !replay.playing; if (faster) replay.faster(); if (slower) replay.slower(); }
+        if (last) { replay.playing = false; replay.cursor = replay.end; }
+        const scrub = clip ? 0 : (Number(keys.has('KeyD')) - Number(keys.has('KeyA'))) * dt * 2.5;
+        replay.advance(dt, scrub);
         const frame = replay.apply(player, board.root);
         board.setDeck(frame.deck); board.root.visible = frame.boardVisible;
         if (frame.pose) { avatar.setSkatePose(frame.pose); avatar.update(replay.playing ? dt * replay.speed : 0); }
         else if (frame.sequence) avatar.showSequence(frame.sequence, frame.sequenceTime);
-        chase.update(player.position, renderHeading, 0, false, dt, collision);
+        audio.update(frame.sound, !replay.playing); for (const event of replay.passed) audio.cue(event);
+        // the camera follows as it did live until you turn it, then stays with the rider at your angle
+        chase.update(player.position, frame.heading, chase.turned ? 0 : frame.speed, !chase.turned, dt, collision);
         world.update(player.position, time); stream.update(player.position);
         aimCutout(); renderer.render(scene, camera); chase.restore();
-        ui.setReplay({ at: replay.cursor - replay.start, length: replay.length, speed: replay.speed, playing: replay.playing, tricks: frame.tricks, combo: frame.combo });
+        clip?.draw(frame.tricks, frame.combo);
+        if (last) finishClip(clip!);
+        replayBar.update({ at: replay.cursor - replay.start, length: replay.length, speed: replay.speed, playing: replay.playing, tricks: frame.tricks, combo: frame.combo, recording: !!clip });
+        touch.update('off', IDLE_TOUCH);
         return;
       }
     }
+    if (!ui.paused && !document.hidden) scaler?.sample(time - lastFrame); lastFrame = time;
+    touch.update(ui.paused || minimap?.open ? 'off' : drop ? 'drop' : skating ? 'skate' : 'walk', { special: skater.specialReady, grounded: skater.grounded, surge: skater.surgeCooldown, action: enterAction });
     if (keys.takePress('Escape') || gamepad.pause) ui.togglePause();
     if (keys.takePress('KeyH')) ui.show('help');
     if (!ui.paused) {
@@ -271,12 +320,12 @@ async function main() {
         skating = !skating; board.root.visible = skating; player.rotation.set(0,skating?heading+Math.PI/2:heading+Math.PI,0); avatar.setSkatePose(null);
       }
       if (keys.takePress('KeyT') && !busy) { if (places.length > 1) ui.show('teleport'); else teleport(async () => home); }
-      if (keys.takePress('KeyZ') && skating && !busy) skater.message = marker.set(skater);
+      if (keys.takePress('KeyZ') && skating && !busy) { const set = marker.set(skater); skater.message = touch.active ? set.replace(' · X to return', '') : set; }
       if (keys.takePress('KeyX') && skating && !busy && marker.saved) {
         const saved = marker.saved; relocate(saved.position, 'Session marker · run it again');
         skater.heading = renderHeading = saved.heading; skater.speed = saved.speed; chase.snap(saved.position, saved.heading);
       }
-      if (!drop && skating && !busy && keys.takePress('Backspace')) { if (!replay.begin()) skater.message = 'Skate a little first · the replay keeps your last 20 seconds'; }
+      if (!drop && skating && !busy && keys.takePress('Backspace')) watchReplay();
       // races: Enter in a start ring begins one (the countdown holds the rider on the line)
       const startable = !drop && skating && !busy ? races.startAt(player.position) : null;
       if (startable && keys.takePress('Enter')) {
@@ -324,17 +373,17 @@ async function main() {
         const terrainY = collision.groundAt(x, z, 25, true) ?? skater.position.y, y = collision.groundAt(x, z, Math.max(terrainY, skater.position.y) + 1.2) ?? terrainY;
         const kind = PROP_KINDS[drop.kind], placed = { kind: kind.kind, x, y, z, yaw: heading + drop.turn };
         props.preview(placed);
-        if (keys.takeRelease('Space') || keys.takePress('Enter')) { drop.note = props.add({ id: `prop-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e4)}`, ...placed }) ? `${kind.label} dropped · B to ride it` : 'That\'s plenty of obstacles · remove some with Backspace'; drop.noteTime = 2; }
+        if (keys.takeRelease('Space') || keys.takePress('Enter')) { drop.note = props.add({ id: `prop-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e4)}`, ...placed }) ? `${kind.label} dropped · ${touch.active ? 'Done' : 'B'} to ride it` : 'That\'s plenty of obstacles · remove some first'; drop.noteTime = 2; }
         if (keys.takePress('Backspace') || keys.takePress('Delete')) { const near = props.nearest(x, z, 3.5); drop.note = near ? 'Removed' : 'Nothing to remove here'; drop.noteTime = 1.5; if (near) props.remove(near.id); }
         // confirmations linger for a moment, then the menu line comes back
         drop.noteTime = Math.max(0, drop.noteTime - dt);
-        skater.message = drop.noteTime > 0 ? drop.note : `Quick drop · ${drop.kind + 1} ${kind.label} · 1–6 choose · Q/E rotate · WASD move · Space place · Backspace remove · B done`;
+        skater.message = drop.noteTime > 0 ? drop.note : touch.active ? `${kind.label} · tilt the stick to move it` : `Quick drop · ${drop.kind + 1} ${kind.label} · 1–6 choose · Q/E rotate · WASD move · Space place · Backspace remove · B done`;
       }
       for (let i = 0; i < 10; i++) if (!drop && keys.takePress(`Digit${(i+1)%10}`) && !busy && emotes[i] && (!skating || (skater.grounded && skater.speed < 0.1))) {
         busy = true; avatar.setSkatePose(null); avatar.play(emotes[i], { loop: false, onDone: () => { busy = false; } });
       }
       const pop = !drop && (keys.takeRelease('Space') || gamepad.pop), flip = !drop && (keys.takePress('KeyQ') || gamepad.flip), shove = !drop && (keys.takePress('KeyE') || gamepad.shove);
-      const steer = Math.max(-1, Math.min(1, Number(keys.has('KeyA')) - Number(keys.has('KeyD')) + gamepad.steer));
+      const steer = Math.max(-1, Math.min(1, Number(keys.has('KeyA')) - Number(keys.has('KeyD')) + gamepad.steer + touch.steer));
       // runs every frame so sparks keep fading after a grind, a dismount or a teleport
       sparks.update(dt,skating&&!busy&&skater.grinding?renderPosition:null,-Math.sin(skater.travelHeading),-Math.cos(skater.travelHeading),skater.speed);
       surgeTrail.update(dt,skating&&!busy&&skater.surgeTime<0.45?renderPosition:null,-Math.sin(skater.travelHeading),-Math.cos(skater.travelHeading),skater.speed);
@@ -356,7 +405,7 @@ async function main() {
         // Shift / RB: wider grind catch while held in the air, a revert when tapped on the ground
         const revert = keys.takePress('ShiftLeft') || keys.takePress('ShiftRight') || !!gamepad.revert;
         // the quick-drop menu freezes the rider in place (still drawn on the board)
-        if (!drop) skater.update(dt, { revert, push: keys.has('KeyW') || gamepad.push, brake: keys.has('KeyS') || gamepad.brake, steer, crouch: keys.has('Space') || gamepad.crouch, pop, flip, shove, manual: keys.has('KeyM') || gamepad.manual, grind: keys.has('ShiftLeft') || keys.has('ShiftRight') || gamepad.grind, grab: keys.has('KeyC') || gamepad.grab, surge: keys.takePress('KeyG') || !!gamepad.surge });
+        if (!drop) skater.update(dt, { revert, push: keys.has('KeyW') || gamepad.push, brake: keys.has('KeyS') || gamepad.brake, steer, crouch: keys.has('Space') || gamepad.crouch, pop, flip, shove, manual: keys.has('KeyM') || gamepad.manual, grind: keys.has('ShiftLeft') || keys.has('ShiftRight') || gamepad.grind || touch.takeSpecial(), grab: keys.has('KeyC') || gamepad.grab, surge: keys.takePress('KeyG') || !!gamepad.surge });
         physicsMs = performance.now()-physicsStart; const animationStart = performance.now();
         renderTarget.set(skater.position.x,skater.position.y,skater.position.z);
         renderPosition.lerp(renderTarget,1-Math.exp(-28*dt));
@@ -419,6 +468,8 @@ async function main() {
           player, board: board.root, deck: board.deckAngles, boardVisible: board.root.visible,
           pose: avatar.skatePose, sequence: avatar.skatePose ? null : avatar.playing, sequenceTime: avatar.sequenceTime,
           tricks: skater.comboCount ? skater.comboNames.slice(-6).join(' + ') : '', combo: skater.comboCount ? `${Math.round(skater.comboPoints).toLocaleString('en-GB')} × ${skater.comboCount}` : '',
+          heading: skater.cameraHeading, speed: skater.speed,
+          sound: { grounded: skater.grounded, grinding: skater.grinding && { rail: skater.grinding.rail }, bailTime: skater.bailTime, speed: skater.speed, powerslide: skater.powerslide, verticalSpeed: skater.verticalSpeed },
         });
       } else if (!skating && !busy) {
         camera.getWorldDirection(forward); forward.y = 0; forward.normalize(); right.crossVectors(forward,camera.up); move.set(0,0,0);
@@ -451,7 +502,7 @@ async function main() {
       const open = spot ? challengesFor(spot.id).filter((c) => !career.profile.challenges.includes(c.id)) : [];
       if (spot && skating && !busy) for (const challenge of tracker.update(skater, dt, open)) career.completeChallenge(challenge, spot.name);
       for (const event of skater.drainEvents()) {
-        career.event(event); audio.cue(event); crowd.react(event, player.position); randomEvents.notice(event); pet.react(event);
+        career.event(event); audio.cue(event); replay.note(event); crowd.react(event, player.position); randomEvents.notice(event); pet.react(event);
         if (event.type === 'bonk') shake = Math.max(shake, 0.3); else if (event.type === 'bail') shake = Math.max(shake, 0.7); else if (event.type === 'sketchy') shake = Math.max(shake, 0.15);
         if (event.type === 'leap' || (event.type === 'trick' && event.names[0] === 'Wallplant')) leapGlow = 0.35;
         if (spot) for (const challenge of tracker.event(event, open)) career.completeChallenge(challenge, spot.name);
@@ -478,7 +529,8 @@ async function main() {
     const free = !ui.paused && skating && !busy && !drop && !races.running;
     const raceHere = free ? races.startAt(player.position) : null, ladderHere = free && !raceHere ? landmarks.ladderAt(player.position) : null;
     const catapultHere = free && !ladderHere && !catapultFlight ? landmarks.catapultNear(player.position) : null, flyTo = catapultHere ? places.find((p) => p.id === catapultHere.site.to)?.name : null;
-    const hint = raceHere ? { id: 'race', parts: ['Press ', { key: 'Enter' }, ` to start the ${raceHere.name}`] } : ladderHere ? { id: 'ladder', parts: ['Press ', { key: 'Enter' }, ` to climb the ${ladderHere.site.name}`] }
+    enterAction = raceHere ? `Start ${raceHere.name}` : ladderHere ? `Climb the ${ladderHere.site.name}` : null;
+    const hint = enterAction && touch.active ? null : raceHere ? { id: 'race', parts: ['Press ', { key: 'Enter' }, ` to start the ${raceHere.name}`] } : ladderHere ? { id: 'ladder', parts: ['Press ', { key: 'Enter' }, ` to climb the ${ladderHere.site.name}`] }
       : flyTo ? { id: 'catapult', parts: [`Roll onto the catapult's pad to fly to ${flyTo}`] } : skating && !busy && !drop && !ui.paused ? hints.update(dt, skater) : null;
     chat.hidden = ui.paused; chat.update(dt, camera);
     fireworks.update(dt); landmarks.update(dt, aimAt);

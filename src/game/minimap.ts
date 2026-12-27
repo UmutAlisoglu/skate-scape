@@ -52,13 +52,16 @@ export class Minimap {
     this.context = this.canvas.getContext('2d')!; this.context.scale(ratio, ratio);
     this.compass.id = 'compass'; this.compass.textContent = 'N';
     this.world.id = 'world-map'; this.world.hidden = true;
-    this.world.innerHTML = '<div class="world-map-head"><span class="eyebrow">WORLD MAP</span><span>Click a teleport · Tab to close</span></div>';
-    this.world.append(this.worldCanvas);
+    this.world.innerHTML = '<div class="world-map-head"><span class="eyebrow">WORLD MAP</span><span>Pick a town to teleport there</span><button type="button">Close</button></div>';
+    this.world.append(this.worldCanvas); this.world.querySelector('button')!.onclick = () => this.toggle(false);
+    // on a touch screen the round map opens the big one (style.css lets taps through to it there)
+    this.canvas.addEventListener('click', () => this.toggle());
     this.worldCanvas.addEventListener('click', (event) => {
       const rect = this.worldCanvas.getBoundingClientRect(), scale = this.worldCanvas.width / rect.width;
       const mx = (event.clientX - rect.left) * scale, my = (event.clientY - rect.top) * scale;
-      const hit = this.places.find((place) => Math.hypot(this.worldX(place.x) - mx, this.worldY(place.z) - my) < 16 * scale);
-      if (hit) { this.toggle(false); this.teleport(hit); }
+      const away = (place: LocalPlace) => Math.hypot(this.worldX(place.x) - mx, this.worldY(place.z) - my);
+      const hit = this.places.reduce((best, place) => (away(place) < away(best) ? place : best), this.places[0]);
+      if (hit && away(hit) < 20 * scale) { this.toggle(false); this.teleport(hit); }
     });
     document.body.append(this.canvas, this.compass, this.world);
   }
@@ -113,22 +116,26 @@ export class Minimap {
     this.open = open; this.world.hidden = !open;
   }
   private drawWorld(x: number, z: number, markers: MapMarker[]) {
-    const m = this.map, maxW = innerWidth * 0.86, maxH = innerHeight * 0.8;
+    const m = this.map, dot = innerWidth < 600 || innerHeight < 500 ? 4 : 6, maxW = innerWidth * 0.86, maxH = innerHeight * 0.8;
     this.fit = Math.min(maxW / m.width, maxH / m.height);
     const w = Math.round(m.width * this.fit), h = Math.round(m.height * this.fit);
     if (this.worldCanvas.width !== w || this.worldCanvas.height !== h) { this.worldCanvas.width = w; this.worldCanvas.height = h; }
     const c = this.worldCanvas.getContext('2d')!;
     c.drawImage(m.overview, 0, 0, w, h);
     c.font = '600 12px system-ui, sans-serif'; c.textAlign = 'center';
+    // a name that would run into one already drawn is left out (small screens)
+    const taken: [number, number, number][] = [];
     for (const place of this.places) {
       const px = this.worldX(place.x), py = this.worldY(place.z);
       c.fillStyle = ICON.place; c.strokeStyle = '#000'; c.lineWidth = 1.5;
-      c.beginPath(); c.arc(px, py, 6, 0, Math.PI * 2); c.fill(); c.stroke();
+      c.beginPath(); c.arc(px, py, dot, 0, Math.PI * 2); c.fill(); c.stroke();
       const half = c.measureText(place.name).width / 2 + 3, lx = Math.max(half, Math.min(w - half, px)), ly = Math.max(14, py - 11);
+      if (taken.some(([x, y, w]) => Math.abs(x - lx) < w + half && Math.abs(y - ly) < 13)) continue;
+      taken.push([lx, ly, half]);
       c.lineWidth = 3; c.strokeText(place.name, lx, ly); c.fillStyle = '#fff'; c.fillText(place.name, lx, ly);
     }
     // runes are small specks so a whole world's worth doesn't bury the place names
-    for (const marker of markers) { c.fillStyle = ICON[marker.kind]; c.beginPath(); c.arc(this.worldX(marker.x), this.worldY(marker.z), marker.kind === 'rune' ? 2 : 5, 0, Math.PI * 2); c.fill(); }
+    for (const marker of markers) { c.fillStyle = ICON[marker.kind]; c.beginPath(); c.arc(this.worldX(marker.x), this.worldY(marker.z), marker.kind === 'rune' ? 2 : dot - 1, 0, Math.PI * 2); c.fill(); }
     c.fillStyle = '#fff'; c.strokeStyle = '#000'; c.lineWidth = 2;
     c.beginPath(); c.arc(this.worldX(x), this.worldY(z), 6, 0, Math.PI * 2); c.fill(); c.stroke();
   }

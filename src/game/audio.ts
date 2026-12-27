@@ -1,4 +1,7 @@
-import type { SkateEvent, Skater } from './skater.ts';
+import type { SkateEvent } from './skater.ts';
+
+/** What the rolling, grinding and landing sounds follow: the live skater, or a replayed moment. */
+export interface RideSound { grounded: boolean; grinding: { rail: { name: string } } | null; bailTime: number; speed: number; powerslide: number; verticalSpeed: number }
 
 /**
  * Procedural skate sounds (no audio files): rolling wheels, the pop and landing, grinds (metal rails ring,
@@ -17,7 +20,8 @@ export class SkateAudio {
       if (!this.context) this.start();
       void this.context?.resume();
     };
-    addEventListener('pointerdown', unlock); addEventListener('keydown', unlock);
+    // (a touch only counts as a gesture when the finger lifts)
+    for (const type of ['pointerdown', 'pointerup', 'touchend', 'keydown']) addEventListener(type, unlock);
   }
   private start() {
     const ctx = this.context = new AudioContext();
@@ -34,7 +38,19 @@ export class SkateAudio {
     this.loops = { roll: loop('lowpass', 500, 0.7), grind: loop('bandpass', 2400, 6), slide: loop('bandpass', 900, 2.5) };
   }
 
-  update(skater: Skater, paused: boolean) {
+  /** The game's sound as a stream for a video, or null while it's off. Call release() with it when the video is done. */
+  capture(): MediaStream | null {
+    if (!this.enabled || !this.context || !this.master) return null;
+    this.tap = this.context.createMediaStreamDestination(); this.master.connect(this.tap);
+    return this.tap.stream;
+  }
+  release() {
+    if (this.tap) { this.master?.disconnect(this.tap); for (const track of this.tap.stream.getTracks()) track.stop(); }
+    this.tap = null;
+  }
+  private tap: MediaStreamAudioDestinationNode | null = null;
+
+  update(skater: RideSound, paused: boolean) {
     if (!this.context || !this.loops) return;
     const now = this.context.currentTime, on = this.enabled && !paused;
     const rolling = on && skater.grounded && !skater.grinding && skater.bailTime === 0;

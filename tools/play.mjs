@@ -1,8 +1,10 @@
 // Starts the game for playing: checks dependencies and exported assets (building them when the 2009scape cache is in
 // vendor/; without it the browser builds the world from GitLab), then serves the game locally and opens it in the
-// default browser. Used by play.bat; `npm run play` does the same.
+// default browser. Used by play.bat; `npm run play` does the same. With --phone (play-on-phone.bat, `npm run
+// play:phone`) other devices on the same network can open it too.
 import { existsSync, readFileSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
+import { networkInterfaces } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -54,6 +56,12 @@ if (missing.length && !existsSync('vendor/2009scape-cache/main_file_cache.dat2')
   run('npm run export:surfaces');
 }
 
-console.log('\nStarting Skate Scape. Your browser opens by itself; keep this window open while you play.\n');
-const server = spawn('npx vite --open --clearScreen false', { stdio: 'inherit', shell: true });
+const phone = process.argv.includes('--phone');
+if (phone) {
+  const addresses = Object.values(networkInterfaces()).flat().filter((a) => a && a.family === 'IPv4' && !a.internal).map((a) => `http://${a.address}:5173`);
+  console.log('\nStarting Skate Scape for your phone. Connect the phone to the same Wi-Fi as this computer and open:\n');
+  console.log(addresses.length ? addresses.map((a) => `    ${a}`).join('\n') : '    (no network found: connect this computer to your Wi-Fi first)');
+  console.log('\nIf Windows asks, allow Node.js on private networks. Keep this window open while you play.\n');
+} else console.log('\nStarting Skate Scape. Your browser opens by itself; keep this window open while you play.\n');
+const server = spawn(phone ? 'npx vite --host --port 5173 --strictPort --clearScreen false' : 'npx vite --open --clearScreen false', { stdio: 'inherit', shell: true });
 server.on('exit', (code) => process.exit(code ?? 0));

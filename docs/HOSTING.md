@@ -10,6 +10,8 @@ The game is a static website, served by GitHub Pages at **https://alisoglu.com/s
 | The game page (`npm run build` → `dist/`) | ~1.2 MB | GitHub Pages |
 | The 2009scape cache | ~95 MB, once per browser | 2009scape's GitLab, fetched by the visitor's browser |
 
+**Phones and tablets** (and browsers set to save data) don't download the whole cache. They read it in 64 KB blocks: about 25 MB before the start menu, from the list in `src/world/remote/start-blocks.ts`, then what each region needs as you ride toward it. Measured on 2026-12-24 in desktop Chrome emulating a phone: 24.5 MB in 113 requests, downloaded in 2.8 s on a fast connection. Run `npx tsx tools/start-blocks.ts` again when the pinned commit, the spawn, the wardrobe or the NPC list changes; an outdated list only costs extra requests.
+
 Nothing converted from the cache is ever uploaded anywhere: it's built in the visitor's own browser, in web workers, and kept there.
 
 ## Deploying to GitHub Pages
@@ -47,6 +49,7 @@ GitLab allows 500 unauthenticated API requests a minute per IP. The game makes a
 | `?source=gitlab` | build the world from GitLab even when exports exist in `public/` |
 | `?source=local` | play the exports in `public/` (see [ASSET_SETUP.md](ASSET_SETUP.md)) |
 | `?area=lumbridge` | a smaller map (`lumbridge`, `misthalin` or `gielinor`, the default) |
+| `?data=lite`, `?data=full` | download like a phone, or the whole cache like a computer |
 | `?cache=off` | don't use IndexedDB (every visit downloads and builds again) |
 | `?ref=<commit>`, `?project=<group/name>` | read the cache from another commit or fork |
 | `?block=<bytes>` | Range request size (default 32 MB) |

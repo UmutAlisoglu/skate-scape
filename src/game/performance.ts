@@ -1,6 +1,29 @@
 import type { WebGLRenderer } from 'three';
 
 export interface FrameTimings { physics: number; animation: number; render: number; total: number }
+/** Backing pixels per CSS pixel to try on phones, sharpest first, and the frame time (ms) that calls for the next one. */
+export const RENDER_SCALES = [1.5, 1.25, 1, 0.8], SLOW_FRAME = 25;
+/**
+ * Picks a phone's drawing resolution: starts sharp and steps down when the typical frame of the last few seconds was
+ * slow. It never steps back up, so the picture doesn't pump between two sizes.
+ */
+export class RenderScaler {
+  private readonly scales: number[]; private index = 0; private frames: number[] = [];
+  constructor(private apply: (scale: number) => void, deviceRatio: number) {
+    this.scales = [...new Set(RENDER_SCALES.map((scale) => Math.min(scale, Math.max(deviceRatio, 1))))];
+    apply(this.scale);
+  }
+  get scale() { return this.scales[this.index]; }
+  /** One frame's time while playing. The median over 120 frames shrugs off hitches from streaming the map. */
+  sample(ms: number) {
+    if (this.index === this.scales.length - 1 || ms <= 0) return;
+    this.frames.push(ms);
+    if (this.frames.length < 120) return;
+    const median = this.frames.sort((a, b) => a - b)[60]; this.frames = [];
+    if (median > SLOW_FRAME) { this.index++; this.apply(this.scale); }
+  }
+}
+
 /** Opt-in local diagnostics. Measures real frame intervals, including GPU/browser stalls. */
 export class PerformanceMonitor {
   private node: HTMLPreElement | null = null;
@@ -10,7 +33,8 @@ export class PerformanceMonitor {
   private lastReport = 0;
   private gpuName = '';
   private measuring=false;
-  private clientId=crypto.randomUUID();
+  // (randomUUID needs https; a phone trying the dev server over Wi-Fi has plain http)
+  private clientId=crypto.randomUUID?.()??Math.random().toString(36).slice(2);
   private browserName=navigator.userAgent;
   constructor(private renderer: WebGLRenderer) {
     const visible=new URLSearchParams(location.search).has('perf');
